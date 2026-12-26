@@ -106,6 +106,7 @@ export interface HudState {
   hp: number;
   maxHp: number;
   score: number;
+  bestScore: number;
   botScore: number;
   kills: number;
   deaths: number;
@@ -129,6 +130,7 @@ export interface HudState {
   minimapBots: MinimapBot[];
   callout: HudCallout | null;
   muted: boolean;
+  aimSensitivity: number;
   pointerLocked: boolean;
   slots: WeaponSlotState[];
   snapshot: MatchSnapshot | null;

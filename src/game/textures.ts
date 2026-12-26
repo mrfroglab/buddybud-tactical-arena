@@ -353,8 +353,15 @@ function createContactShadowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
-export function createArenaTextures(renderer: THREE.WebGLRenderer): ArenaTextureSet {
-  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+export function createArenaTextures(
+  renderer: THREE.WebGLRenderer,
+  maxAnisoOverride?: number,
+): ArenaTextureSet {
+  const hwAniso = renderer.capabilities.getMaxAnisotropy();
+  const maxAniso =
+    typeof maxAnisoOverride === 'number' && maxAnisoOverride > 0
+      ? Math.min(hwAniso, maxAnisoOverride)
+      : hwAniso;
   const floor = createFloorTextures(maxAniso);
   const wallColor = createWallTexture(maxAniso);
   const concreteColor = createConcreteCoverTexture(maxAniso);

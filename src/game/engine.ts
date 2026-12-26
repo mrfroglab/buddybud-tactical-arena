@@ -39,6 +39,15 @@ import {
   resolveHorizontalCollision,
   updateKillStreak,
 } from './rules';
+import {
+  clampAimSensitivity,
+  computeTargetPixelRatio,
+  computeTouchAimDelta,
+  detectLowEndMobile,
+  detectTouchDevice,
+  loadAimSensitivity,
+  saveAimSensitivity,
+} from './settings';
 import { type ArenaTextureSet, createArenaTextures } from './textures';
 import type {
   BotPolicy,
@@ -125,10 +134,15 @@ function detectSoftwareWebGL(): boolean {
 export class TacticalFpsEngine {
   private container: HTMLElement;
   private onHudUpdate: (state: HudState) => void;
+  private onMatchStart?: () => void;
   private sound = new SoundEngine();
 
   private isSoftwareGl = false;
+  private isTouchDevice = false;
+  private isLowEndMobile = false;
+  private aimSensitivity = 1.0;
   private renderer!: THREE.WebGLRenderer;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private textures!: ArenaTextureSet;
@@ -225,10 +239,24 @@ export class TacticalFpsEngine {
   private pointerLocked = false;
   private lookSwayX = 0;
   private lookSwayY = 0;
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private touchSprint = false;
+  private touchFireHeld = false;
+  private touchFireEdge = false;
+  private lastTouchInputMs = -10000;
 
-  constructor(container: HTMLElement, onHudUpdate: (state: HudState) => void) {
+  constructor(
+    container: HTMLElement,
+    onHudUpdate: (state: HudState) => void,
+    options?: { isTouch?: boolean; onMatchStart?: () => void },
+  ) {
     this.container = container;
     this.onHudUpdate = onHudUpdate;
+    this.onMatchStart = options?.onMatchStart;
+    this.isTouchDevice = options?.isTouch ?? detectTouchDevice();
+    this.isLowEndMobile = detectLowEndMobile(this.isTouchDevice);
+    this.aimSensitivity = loadAimSensitivity();
 
     try {
       const saved = window.localStorage.getItem(BEST_SCORE_KEY);
@@ -249,16 +277,26 @@ export class TacticalFpsEngine {
 
   private initScene() {
     this.isSoftwareGl = detectSoftwareWebGL();
+    const useShadows = !this.isSoftwareGl && !this.isLowEndMobile;
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
+      antialias: !this.isSoftwareGl && !this.isLowEndMobile,
+      powerPreference: this.isTouchDevice ? 'default' : 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setPixelRatio(
+      computeTargetPixelRatio(
+        window.devicePixelRatio || 1,
+        this.isSoftwareGl,
+        this.isTouchDevice,
+        this.isLowEndMobile,
+      ),
+    );
+    this.renderer.shadowMap.enabled = useShadows;
+    this.renderer.shadowMap.type = this.isTouchDevice
+      ? THREE.PCFShadowMap
+      : THREE.PCFSoftShadowMap;
 
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
@@ -266,6 +304,7 @@ export class TacticalFpsEngine {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
     this.renderer.domElement.setAttribute('data-testid', 'fps-canvas');
     this.container.appendChild(this.renderer.domElement);
 
@@ -275,7 +314,8 @@ export class TacticalFpsEngine {
 
     // Zero-dependency studio PBR reflections for brushed metals & bots
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.envRenderTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, w / Math.max(1, h), 0.08, 130);
@@ -293,9 +333,10 @@ export class TacticalFpsEngine {
 
     const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.55);
     keyLight.position.set(18, 28, 14);
-    keyLight.castShadow = !this.isSoftwareGl;
-    keyLight.shadow.mapSize.width = 1024;
-    keyLight.shadow.mapSize.height = 1024;
+    keyLight.castShadow = useShadows;
+    const shadowSize = this.isTouchDevice ? 512 : 1024;
+    keyLight.shadow.mapSize.width = shadowSize;
+    keyLight.shadow.mapSize.height = shadowSize;
     keyLight.shadow.camera.near = 2;
     keyLight.shadow.camera.far = 85;
     keyLight.shadow.camera.left = -36;
@@ -310,7 +351,7 @@ export class TacticalFpsEngine {
     rimLight.position.set(-22, 16, -24);
     this.scene.add(rimLight);
 
-    this.textures = createArenaTextures(this.renderer);
+    this.textures = createArenaTextures(this.renderer, this.isTouchDevice ? 4 : undefined);
     this.buildArena();
     this.initPools();
 
@@ -475,7 +516,7 @@ export class TacticalFpsEngine {
     for (const o of ARENA_OBSTACLES) {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(o.w, o.h, o.d), matMap[o.kind]);
       mesh.position.set(o.x, o.y + o.h * 0.5, o.z);
-      mesh.castShadow = !this.isSoftwareGl;
+      mesh.castShadow = !this.isSoftwareGl && !this.isLowEndMobile;
       mesh.receiveShadow = true;
       this.scene.add(mesh);
       this.obstacleMeshes.push(mesh);
@@ -614,7 +655,12 @@ export class TacticalFpsEngine {
 
     for (let i = 0; i < cfg.botCount; i++) {
       const policy = policies[i % policies.length];
-      const rig = buildBotRig(i, policy, this.textures.contactShadow, !this.isSoftwareGl);
+      const rig = buildBotRig(
+        i,
+        policy,
+        this.textures.contactShadow,
+        !this.isSoftwareGl && !this.isLowEndMobile,
+      );
       const sp = BOT_SPAWN_POINTS[i % BOT_SPAWN_POINTS.length];
       rig.root.position.set(sp.x, 0, sp.z);
       this.scene.add(rig.root);
@@ -678,6 +724,88 @@ export class TacticalFpsEngine {
 
   // ---- Public API called by React UI ----
 
+  private clearTouchInputs() {
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchSprint = false;
+    this.touchFireHeld = false;
+    this.touchFireEdge = false;
+  }
+
+  public setTouchDevice(isTouch: boolean) {
+    this.isTouchDevice = isTouch;
+    this.isLowEndMobile = detectLowEndMobile(isTouch);
+    this.renderer.setPixelRatio(
+      computeTargetPixelRatio(
+        window.devicePixelRatio || 1,
+        this.isSoftwareGl,
+        this.isTouchDevice,
+        this.isLowEndMobile,
+      ),
+    );
+    if (!isTouch) {
+      this.clearTouchInputs();
+    }
+  }
+
+  public setAimSensitivity(value: number) {
+    this.aimSensitivity = clampAimSensitivity(value);
+    saveAimSensitivity(this.aimSensitivity);
+    this.emitHud();
+  }
+
+  public setTouchMove(x: number, y: number, sprint: boolean) {
+    this.lastTouchInputMs = performance.now();
+    this.touchMoveX = Math.max(-1, Math.min(1, Number.isFinite(x) ? x : 0));
+    this.touchMoveY = Math.max(-1, Math.min(1, Number.isFinite(y) ? y : 0));
+    this.touchSprint = Boolean(sprint);
+  }
+
+  public applyTouchLook(dx: number, dy: number) {
+    if (this.phase !== 'playing') return;
+    this.lastTouchInputMs = performance.now();
+    const { yawDelta, pitchDelta } = computeTouchAimDelta(
+      dx,
+      dy,
+      this.aimSensitivity,
+      this.isAds,
+    );
+    this.playerYaw += yawDelta;
+    this.playerPitch = Math.max(-1.42, Math.min(1.42, this.playerPitch + pitchDelta));
+    this.lookSwayX = THREE.MathUtils.clamp(this.lookSwayX - dx * 0.0005, -0.055, 0.055);
+    this.lookSwayY = THREE.MathUtils.clamp(this.lookSwayY + dy * 0.0005, -0.04, 0.04);
+  }
+
+  public setTouchFire(held: boolean) {
+    this.lastTouchInputMs = performance.now();
+    if (held) {
+      this.sound.unlock();
+      if (!this.touchFireHeld) {
+        this.touchFireEdge = true;
+      }
+    }
+    this.touchFireHeld = held;
+  }
+
+  public triggerTouchJump() {
+    if (this.phase !== 'playing') return;
+    this.lastTouchInputMs = performance.now();
+    this.sound.unlock();
+    this.jumpBufferTimer = 0.14;
+  }
+
+  public toggleTouchAds() {
+    if (this.phase !== 'playing') return;
+    this.lastTouchInputMs = performance.now();
+    this.sound.unlock();
+    if (WEAPONS[this.weaponId].melee || this.isReloading) {
+      this.isAds = false;
+    } else {
+      this.isAds = !this.isAds;
+    }
+    this.emitHud();
+  }
+
   public setDifficulty(diff: Difficulty) {
     this.difficulty = diff;
     if (this.phase === 'title') {
@@ -690,6 +818,7 @@ export class TacticalFpsEngine {
     if (diff) this.difficulty = diff;
     this.sound.unlock();
     this.keys.clear();
+    this.clearTouchInputs();
     this.mouseFireHeld = false;
     this.mouseFireEdge = false;
     this.isDraggingLook = false;
@@ -720,26 +849,33 @@ export class TacticalFpsEngine {
     this.showCallout('PERTANDINGAN DIMULAI', 'info', '3 Menit Team Deathmatch', 1.6);
     this.syncBodyState();
     this.emitHud();
+    this.onMatchStart?.();
 
-    // Request pointer lock on user gesture (safely ignored if headless/blocked)
-    this.requestPointerLockSafe();
+    // Request pointer lock on desktop user gesture only (never on touch devices)
+    if (!this.isTouchDevice) {
+      this.requestPointerLockSafe();
+    }
   }
 
   public resumeMatch() {
     if (this.phase !== 'paused') return;
     this.sound.unlock();
     this.keys.clear();
+    this.clearTouchInputs();
     this.mouseFireHeld = false;
     this.phase = 'playing';
     this.syncBodyState();
     this.emitHud();
-    this.requestPointerLockSafe();
+    if (!this.isTouchDevice) {
+      this.requestPointerLockSafe();
+    }
   }
 
   public pauseMatch() {
     if (this.phase !== 'playing') return;
     this.phase = 'paused';
     this.keys.clear();
+    this.clearTouchInputs();
     this.mouseFireHeld = false;
     this.isAds = false;
     this.exitPointerLockSafe();
@@ -750,6 +886,7 @@ export class TacticalFpsEngine {
   public returnToTitle() {
     this.phase = 'title';
     this.keys.clear();
+    this.clearTouchInputs();
     this.mouseFireHeld = false;
     this.isAds = false;
     this.exitPointerLockSafe();
@@ -832,6 +969,16 @@ export class TacticalFpsEngine {
   // ---- Input event wiring ----
 
   private onKeyDown = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+
     const code = e.code;
 
     if (this.phase === 'title') {
@@ -882,10 +1029,12 @@ export class TacticalFpsEngine {
 
   private onMouseDown = (e: MouseEvent) => {
     if (this.phase !== 'playing') return;
-    if ((e.target as HTMLElement)?.closest('button')) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button') || target?.closest('[data-touch-control="true"]')) return;
+    if (this.isTouchDevice && performance.now() - this.lastTouchInputMs < 700) return;
 
     this.sound.unlock();
-    if (!this.pointerLocked) {
+    if (!this.isTouchDevice && !this.pointerLocked) {
       this.requestPointerLockSafe();
     }
 
@@ -916,7 +1065,7 @@ export class TacticalFpsEngine {
   private onMouseMove = (e: MouseEvent) => {
     if (this.phase !== 'playing') return;
     if (this.pointerLocked) {
-      const sens = this.isAds ? 0.00145 : 0.0023;
+      const sens = (this.isAds ? 0.00145 : 0.0023) * this.aimSensitivity;
       this.playerYaw -= e.movementX * sens;
       this.playerPitch = Math.max(-1.42, Math.min(1.42, this.playerPitch - e.movementY * sens));
       this.lookSwayX = THREE.MathUtils.clamp(this.lookSwayX - e.movementX * 0.00045, -0.055, 0.055);
@@ -949,14 +1098,32 @@ export class TacticalFpsEngine {
 
   private onWindowBlur = () => {
     this.keys.clear();
+    this.clearTouchInputs();
     this.mouseFireHeld = false;
     this.isAds = false;
     this.isDraggingLook = false;
   };
 
+  private onVisibilityChange = () => {
+    if (document.hidden) {
+      this.onWindowBlur();
+      if (this.isTouchDevice && this.phase === 'playing') {
+        this.pauseMatch();
+      }
+    }
+  };
+
   private onResize = () => {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
+    this.renderer.setPixelRatio(
+      computeTargetPixelRatio(
+        window.devicePixelRatio || 1,
+        this.isSoftwareGl,
+        this.isTouchDevice,
+        this.isLowEndMobile,
+      ),
+    );
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -971,7 +1138,7 @@ export class TacticalFpsEngine {
     window.addEventListener('wheel', this.onWheel, { passive: true });
     window.addEventListener('blur', this.onWindowBlur);
     window.addEventListener('resize', this.onResize);
-    document.addEventListener('visibilitychange', this.onWindowBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     this.renderer.domElement.addEventListener('contextmenu', this.onContextMenu);
   }
@@ -985,7 +1152,7 @@ export class TacticalFpsEngine {
     window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('blur', this.onWindowBlur);
     window.removeEventListener('resize', this.onResize);
-    document.removeEventListener('visibilitychange', this.onWindowBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
   }
@@ -1026,6 +1193,10 @@ export class TacticalFpsEngine {
     const nowMs = performance.now();
     const rawDt = (nowMs - this.lastFrameMs) / 1000;
     this.lastFrameMs = nowMs;
+    if (document.hidden) {
+      this.scheduleNextFrame();
+      return;
+    }
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
     this.elapsedSec += dt;
 
@@ -1116,6 +1287,7 @@ export class TacticalFpsEngine {
   private finishMatch() {
     this.phase = 'gameover';
     this.keys.clear();
+    this.clearTouchInputs();
     this.mouseFireHeld = false;
     this.isAds = false;
     this.exitPointerLockSafe();
@@ -1175,22 +1347,31 @@ export class TacticalFpsEngine {
     if (this.keys.has('ArrowUp')) this.playerPitch = Math.min(1.42, this.playerPitch + 1.3 * dt);
     if (this.keys.has('ArrowDown')) this.playerPitch = Math.max(-1.42, this.playerPitch - 1.3 * dt);
 
-    const forwardInput = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const rightInput = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
-    const isMovingInput = forwardInput !== 0 || rightInput !== 0;
+    const kbForward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    const kbRight = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const forwardInput = Math.max(-1, Math.min(1, kbForward + this.touchMoveY));
+    const rightInput = Math.max(-1, Math.min(1, kbRight + this.touchMoveX));
+    const isMovingInput = Math.hypot(forwardInput, rightInput) > 0.05;
 
     const spec = WEAPONS[this.weaponId];
-    const wantsSprint = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && forwardInput > 0 && !this.isAds && !this.isReloading;
+    const wantsSprint =
+      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint) &&
+      forwardInput > 0.3 &&
+      !this.isAds &&
+      !this.isReloading;
     const speed = PLAYER_WALK_SPEED * spec.moveSpeedMult * (wantsSprint ? PLAYER_SPRINT_MULT : this.isAds ? 0.64 : 1);
 
     const sinY = Math.sin(this.playerYaw);
     const cosY = Math.cos(this.playerYaw);
-    let targetVx = (-sinY * forwardInput + cosY * rightInput);
-    let targetVz = (-cosY * forwardInput - sinY * rightInput);
+    let targetVx = -sinY * forwardInput + cosY * rightInput;
+    let targetVz = -cosY * forwardInput - sinY * rightInput;
     const inputLen = Math.hypot(targetVx, targetVz);
-    if (inputLen > 0) {
+    if (inputLen > 1) {
       targetVx = (targetVx / inputLen) * speed;
       targetVz = (targetVz / inputLen) * speed;
+    } else if (inputLen > 0) {
+      targetVx *= speed;
+      targetVz *= speed;
     }
 
     const accel = this.isGrounded ? 15 : 5;
@@ -1280,12 +1461,15 @@ export class TacticalFpsEngine {
 
     if (this.playerAlive && !this.isReloading) {
       const spec = WEAPONS[this.weaponId];
-      const trigger = spec.auto ? this.mouseFireHeld : this.mouseFireEdge;
+      const fireHeld = this.mouseFireHeld || this.touchFireHeld;
+      const fireEdge = this.mouseFireEdge || this.touchFireEdge;
+      const trigger = spec.auto ? fireHeld : fireEdge;
       if (trigger && this.fireCooldown <= 0) {
         this.fireCurrentWeapon();
       }
     }
     this.mouseFireEdge = false;
+    this.touchFireEdge = false;
   }
 
   private fireCurrentWeapon() {
@@ -1336,7 +1520,10 @@ export class TacticalFpsEngine {
     // Compute dynamic spread
     const speedHoriz = Math.hypot(this.playerVx, this.playerVz);
     const isMoving = speedHoriz > 1.2;
-    const isSprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && isMoving && !this.isAds;
+    const isSprinting =
+      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint) &&
+      isMoving &&
+      !this.isAds;
     const spread = computeWeaponSpread(this.weaponId, {
       isMoving,
       isSprinting,
@@ -1758,7 +1945,10 @@ export class TacticalFpsEngine {
 
     // Smooth FOV transition for ADS zoom & sprint kick
     const spec = WEAPONS[this.weaponId];
-    const isSprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && moveFactor > 0.5 && !this.isAds;
+    const isSprinting =
+      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint) &&
+      moveFactor > 0.5 &&
+      !this.isAds;
     const targetFov = this.isAds ? spec.adsFov : isSprinting ? BASE_FOV + 6 : BASE_FOV;
     this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 11, dt);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
@@ -1836,7 +2026,10 @@ export class TacticalFpsEngine {
     const slot = this.getCurrentSlot();
     const speedHoriz = Math.hypot(this.playerVx, this.playerVz);
     const isMoving = speedHoriz > 1.2;
-    const isSprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && isMoving && !this.isAds;
+    const isSprinting =
+      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint) &&
+      isMoving &&
+      !this.isAds;
     const spreadRad = computeWeaponSpread(this.weaponId, {
       isMoving,
       isSprinting,
@@ -1851,6 +2044,7 @@ export class TacticalFpsEngine {
       hp: Math.round(this.playerHp),
       maxHp: this.playerMaxHp,
       score: this.score,
+      bestScore: this.bestScore,
       botScore: this.botScore,
       kills: this.kills,
       deaths: this.deaths,
@@ -1879,6 +2073,7 @@ export class TacticalFpsEngine {
       })),
       callout: this.callout,
       muted: this.sound.isMuted(),
+      aimSensitivity: this.aimSensitivity,
       pointerLocked: this.pointerLocked,
       slots: this.slots.map((s) => ({ ...s })),
       snapshot: this.snapshot,
@@ -1893,6 +2088,7 @@ export class TacticalFpsEngine {
     this.unbindEvents();
     this.exitPointerLockSafe();
     this.clearBots();
+    this.envRenderTarget?.dispose();
     this.textures.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

@@ -1,0 +1,33 @@
+{
+  "name": "Tactical Arena: Bot Ops",
+  "short_name": "Tactical Arena",
+  "description": "Game FPS taktis 3D offline melawan bot AI dengan tiga senjata, headshot scoring, kontrol sentuh HP, dan Team Deathmatch 3 menit.",
+  "lang": "id",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#141921",
+  "theme_color": "#0b0f16",
+  "categories": ["games", "action"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

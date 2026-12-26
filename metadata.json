@@ -1,6 +1,6 @@
 {
   "name": "Tactical Arena: Bot Ops",
-  "description": "Offline 3D tactical first-person shooter against AI training bots with three weapons, headshot scoring, procedural audio, and a 3-minute Team Deathmatch arena.",
+  "description": "Game FPS taktis 3D offline melawan bot AI dengan tiga senjata, headshot scoring, kontrol sentuh HP, audio prosedural, dan arena Team Deathmatch 3 menit.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

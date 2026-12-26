@@ -7,6 +7,7 @@ import { Minimap } from './Minimap';
 
 interface PlayingHudProps {
   hud: HudState;
+  isTouch: boolean;
   onSelectWeapon: (id: WeaponId) => void;
   onToggleMute: () => void;
   onPause: () => void;
@@ -16,6 +17,7 @@ interface PlayingHudProps {
 
 export function PlayingHud({
   hud,
+  isTouch,
   onSelectWeapon,
   onToggleMute,
   onPause,
@@ -44,7 +46,7 @@ export function PlayingHud({
   const lowAmmo = !currentWeapon.melee && hud.ammo <= Math.max(3, Math.floor(currentWeapon.magSize * 0.25));
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+    <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden safe-area-pad">
       {/* Damage peripheral vignette */}
       {(hud.damageFlash > 0.01 || isCriticalHp) && (
         <div
@@ -141,39 +143,57 @@ export function PlayingHud({
         </div>
       )}
 
-      {/* Top-Left Tactical Minimap */}
-      <div className="fixed top-4 left-4 hidden sm:block">
-        <Minimap
-          playerX={hud.playerX}
-          playerZ={hud.playerZ}
-          playerYaw={hud.playerYaw}
-          bots={hud.minimapBots}
-        />
-      </div>
+      {/* Top-Left Tactical Minimap (desktop only so touch view stays uncluttered) */}
+      {!isTouch && (
+        <div className="fixed top-4 left-4 hidden sm:block">
+          <Minimap
+            playerX={hud.playerX}
+            playerZ={hud.playerZ}
+            playerYaw={hud.playerYaw}
+            bots={hud.minimapBots}
+          />
+        </div>
+      )}
 
-      {/* Top-Center Team Deathmatch Scoreboard & Timer */}
-      <div className="fixed top-4 left-1/2 flex -translate-x-1/2 items-center gap-4">
-        <div className="hud-plate flex items-center gap-5 rounded-lg px-5 py-2">
+      {/* Scoreboard & Timer */}
+      <div
+        className={
+          isTouch
+            ? 'absolute top-2 left-2 flex flex-col items-start gap-1'
+            : 'fixed top-4 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1'
+        }
+      >
+        <div
+          className={`hud-plate flex items-center rounded-lg ${
+            isTouch ? 'gap-3 px-3 py-1.5' : 'gap-5 px-5 py-2'
+          }`}
+        >
           <div className="text-right">
-            <div className="text-[10px] font-semibold tracking-wider text-cyan-300 uppercase">
+            <div className="text-[9px] font-semibold tracking-wider text-cyan-300 uppercase sm:text-[10px]">
               Anda
             </div>
             <div
-              className="font-mono-num text-2xl font-bold leading-none text-white"
+              className={`font-mono-num font-bold leading-none text-white ${
+                isTouch ? 'text-lg' : 'text-2xl'
+              }`}
               data-testid="hud-player-score"
             >
               {hud.score}
             </div>
           </div>
 
-          <div className="border-x border-slate-700/80 px-4 text-center">
-            <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+          <div
+            className={`border-x border-slate-700/80 text-center ${
+              isTouch ? 'px-2.5' : 'px-4'
+            }`}
+          >
+            <div className="text-[9px] font-semibold tracking-wider text-slate-400 uppercase sm:text-[10px]">
               TDM
             </div>
             <div
-              className={`font-mono-num text-2xl font-bold leading-none ${
-                hud.timeRemaining <= 30 ? 'text-red-400' : 'text-amber-400'
-              }`}
+              className={`font-mono-num font-bold leading-none ${
+                isTouch ? 'text-lg' : 'text-2xl'
+              } ${hud.timeRemaining <= 30 ? 'text-red-400' : 'text-amber-400'}`}
               data-testid="hud-timer"
             >
               {formatMatchTime(hud.timeRemaining)}
@@ -181,67 +201,82 @@ export function PlayingHud({
           </div>
 
           <div className="text-left">
-            <div className="text-[10px] font-semibold tracking-wider text-red-400 uppercase">
+            <div className="text-[9px] font-semibold tracking-wider text-red-400 uppercase sm:text-[10px]">
               Bots
             </div>
             <div
-              className="font-mono-num text-2xl font-bold leading-none text-white"
+              className={`font-mono-num font-bold leading-none text-white ${
+                isTouch ? 'text-lg' : 'text-2xl'
+              }`}
               data-testid="hud-bot-score"
             >
               {hud.botScore}
             </div>
           </div>
         </div>
-      </div>
 
-      {/* Kill / Headshot mini readout below scoreboard */}
-      <div className="fixed top-[72px] left-1/2 -translate-x-1/2 text-[11px] font-semibold text-slate-200 hud-text-shadow">
-        <span className="font-mono-num" data-testid="hud-kills">
-          {hud.kills} K
-        </span>
-        <span className="mx-2 text-slate-400">·</span>
-        <span className="font-mono-num text-amber-300" data-testid="hud-headshots">
-          {hud.headshots} HS
-        </span>
-        <span className="mx-2 text-slate-400">·</span>
-        <span className="font-mono-num text-slate-300">{hud.deaths} D</span>
+        {/* Kill / Headshot mini readout */}
+        <div className="text-[11px] font-semibold text-slate-200 hud-text-shadow">
+          <span className="font-mono-num" data-testid="hud-kills">
+            {hud.kills} K
+          </span>
+          <span className="mx-1.5 text-slate-400">·</span>
+          <span className="font-mono-num text-amber-300" data-testid="hud-headshots">
+            {hud.headshots} HS
+          </span>
+          <span className="mx-1.5 text-slate-400">·</span>
+          <span className="font-mono-num text-slate-300">{hud.deaths} D</span>
+        </div>
       </div>
 
       {/* Top-Right Compact Utility Controls */}
-      <div className="pointer-events-auto fixed top-4 right-4 flex items-center gap-2">
+      <div
+        className={`pointer-events-auto absolute flex items-center ${
+          isTouch ? 'top-2 right-2 gap-1.5' : 'top-4 right-4 gap-2'
+        }`}
+      >
         <button
           type="button"
           tabIndex={-1}
+          data-touch-control={isTouch ? 'true' : undefined}
           onClick={(e) => {
             e.currentTarget.blur();
             onToggleMute();
           }}
           aria-label={hud.muted ? 'Aktifkan suara' : 'Bisukan suara'}
-          className="hud-plate flex h-10 w-10 items-center justify-center rounded-lg text-slate-200 transition-colors hover:border-amber-400/60 hover:text-white"
+          className={`hud-plate flex items-center justify-center rounded-lg text-slate-200 transition-colors hover:border-amber-400/60 hover:text-white ${
+            isTouch ? 'h-9 w-9' : 'h-10 w-10'
+          }`}
         >
           {hud.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
         </button>
         <button
           type="button"
           tabIndex={-1}
+          data-touch-control={isTouch ? 'true' : undefined}
           onClick={(e) => {
             e.currentTarget.blur();
             onRestart();
           }}
           aria-label="Mulai ulang pertandingan"
-          className="hud-plate flex h-10 w-10 items-center justify-center rounded-lg text-slate-200 transition-colors hover:border-amber-400/60 hover:text-white"
+          className={`hud-plate flex items-center justify-center rounded-lg text-slate-200 transition-colors hover:border-amber-400/60 hover:text-white ${
+            isTouch ? 'h-9 w-9' : 'h-10 w-10'
+          }`}
         >
           <RotateCcw className="h-4 w-4" />
         </button>
         <button
           type="button"
           tabIndex={-1}
+          data-touch-control={isTouch ? 'true' : undefined}
           onClick={(e) => {
             e.currentTarget.blur();
             onPause();
           }}
           aria-label="Jeda pertandingan"
-          className="hud-plate flex h-10 w-10 items-center justify-center rounded-lg text-slate-200 transition-colors hover:border-amber-400/60 hover:text-white"
+          className={`hud-plate flex items-center justify-center rounded-lg text-slate-200 transition-colors hover:border-amber-400/60 hover:text-white ${
+            isTouch ? 'h-9 w-9' : 'h-10 w-10'
+          }`}
         >
           <Pause className="h-4 w-4" />
         </button>
@@ -251,11 +286,15 @@ export function PlayingHud({
       {hud.callout && (
         <div
           key={hud.callout.id}
-          className="pointer-events-none fixed top-28 left-1/2 -translate-x-1/2 text-center"
+          className={`pointer-events-none fixed left-1/2 max-w-[90vw] -translate-x-1/2 text-center ${
+            isTouch ? 'top-[146px] sm:top-2' : 'top-28'
+          }`}
         >
-          <div className="hud-plate inline-flex flex-col items-center rounded-lg px-5 py-1.5">
+          <div className={`hud-plate inline-flex flex-col items-center rounded-lg ${isTouch ? 'px-3.5 py-1' : 'px-5 py-1.5'}`}>
             <div
-              className={`font-display text-3xl font-extrabold leading-tight tracking-wider uppercase ${
+              className={`font-display font-extrabold leading-tight tracking-wider uppercase whitespace-nowrap ${
+                isTouch ? 'text-xl sm:text-2xl' : 'text-3xl'
+              } ${
                 hud.callout.tone === 'headshot'
                   ? 'text-amber-300'
                   : hud.callout.tone === 'streak'
@@ -268,7 +307,7 @@ export function PlayingHud({
               {hud.callout.text}
             </div>
             {hud.callout.subtext && (
-              <div className="text-[11px] font-semibold tracking-widest text-slate-200 uppercase">
+              <div className="text-[10px] font-semibold tracking-widest text-slate-200 uppercase sm:text-[11px]">
                 {hud.callout.subtext}
               </div>
             )}
@@ -290,8 +329,8 @@ export function PlayingHud({
         </div>
       )}
 
-      {/* Subtle Pointer Lock helper pill when unlocked during active match */}
-      {!hud.pointerLocked && hud.respawnTimer <= 0 && (
+      {/* Subtle Pointer Lock helper pill when unlocked during active match (desktop only) */}
+      {!isTouch && !hud.pointerLocked && hud.respawnTimer <= 0 && (
         <div className="pointer-events-auto fixed bottom-24 left-1/2 -translate-x-1/2">
           <button
             type="button"
@@ -307,29 +346,35 @@ export function PlayingHud({
         </div>
       )}
 
-      {/* Bottom-Left HP Bar with delayed trailing ghost bar */}
-      <div className="fixed bottom-4 left-4 w-64 max-w-[44vw]">
-        <div className="hud-plate rounded-lg px-4 py-3">
+      {/* HP Bar: upper-left on touch (clears joystick), bottom-left on desktop */}
+      <div
+        className={
+          isTouch
+            ? 'absolute top-[74px] left-2 w-32 sm:w-36'
+            : 'fixed bottom-4 left-4 w-64 max-w-[44vw]'
+        }
+      >
+        <div className={`hud-plate rounded-lg ${isTouch ? 'px-2.5 py-1.5' : 'px-4 py-3'}`}>
           <div className="flex items-end justify-between">
             <div>
-              <div className="text-[10px] font-semibold tracking-widest text-slate-400 uppercase">
-                Kesehatan
+              <div className="text-[9px] font-semibold tracking-widest text-slate-400 uppercase sm:text-[10px]">
+                {isTouch ? 'HP' : 'Kesehatan'}
               </div>
               <div
-                className={`font-mono-num text-3xl font-bold leading-none ${
-                  isCriticalHp ? 'text-red-400' : 'text-white'
-                }`}
+                className={`font-mono-num font-bold leading-none ${
+                  isTouch ? 'text-xl' : 'text-3xl'
+                } ${isCriticalHp ? 'text-red-400' : 'text-white'}`}
                 data-testid="hud-hp"
               >
                 {hud.hp}
               </div>
             </div>
-            <div className="text-right text-[11px] font-semibold tracking-wider text-slate-300 uppercase">
+            <div className="text-right text-[10px] font-semibold tracking-wider text-slate-300 uppercase sm:text-[11px]">
               {hud.isSprinting ? 'Sprint' : hud.isAds ? 'Zoom' : 'Siap'}
             </div>
           </div>
 
-          <div className="relative mt-2.5 h-2.5 w-full overflow-hidden rounded bg-slate-800">
+          <div className={`relative w-full overflow-hidden rounded bg-slate-800 ${isTouch ? 'mt-1.5 h-2' : 'mt-2.5 h-2.5'}`}>
             {/* Delayed trailing damage ghost bar */}
             <div
               className="absolute inset-y-0 left-0 bg-amber-300/80 transition-[width] duration-300"
@@ -345,31 +390,41 @@ export function PlayingHud({
         </div>
       </div>
 
-      {/* Bottom-Right Weapon Name, Ammo & Slot Switcher */}
-      <div className="pointer-events-auto fixed right-4 bottom-4 flex flex-col items-end gap-2">
-        <div className="hud-plate min-w-[240px] rounded-lg px-4 py-3 text-right">
+      {/* Weapon Name, Ammo & Slot Switcher: upper-right on touch (clears fire cluster), bottom-right on desktop */}
+      <div
+        className={`pointer-events-auto flex flex-col items-end gap-1.5 ${
+          isTouch ? 'absolute top-[52px] right-2 z-30' : 'fixed right-4 bottom-4 gap-2'
+        }`}
+      >
+        <div
+          className={`hud-plate rounded-lg text-right ${
+            isTouch ? 'px-2.5 py-1.5' : 'min-w-[240px] px-4 py-3'
+          }`}
+        >
           <div
-            className="font-display text-lg font-bold tracking-wider text-amber-300 uppercase"
+            className={`font-display font-bold tracking-wider text-amber-300 uppercase ${
+              isTouch ? 'text-xs leading-tight' : 'text-lg'
+            }`}
             data-testid="hud-weapon-name"
           >
-            {currentWeapon.name}
+            {isTouch ? (hud.weaponId === 'rifle' ? 'Pulse Rifle' : hud.weaponId === 'pistol' ? 'Pistol' : 'Baton') : currentWeapon.name}
           </div>
-          <div className="mt-0.5 flex items-baseline justify-end gap-2">
+          <div className="mt-0.5 flex items-baseline justify-end gap-1.5 sm:gap-2">
             {currentWeapon.melee ? (
-              <span className="font-mono-num text-3xl font-bold leading-none text-cyan-300">
+              <span className={`font-mono-num font-bold leading-none text-cyan-300 ${isTouch ? 'text-xl' : 'text-3xl'}`}>
                 ∞
               </span>
             ) : (
               <>
                 <span
-                  className={`font-mono-num text-3xl font-bold leading-none ${
-                    lowAmmo ? 'text-red-400' : 'text-white'
-                  }`}
+                  className={`font-mono-num font-bold leading-none ${
+                    isTouch ? 'text-xl' : 'text-3xl'
+                  } ${lowAmmo ? 'text-red-400' : 'text-white'}`}
                   data-testid="hud-ammo"
                 >
                   {hud.ammo}
                 </span>
-                <span className="font-mono-num text-sm font-medium text-slate-400">
+                <span className={`font-mono-num font-medium text-slate-400 ${isTouch ? 'text-xs' : 'text-sm'}`}>
                   / {hud.reserve}
                 </span>
               </>
@@ -377,8 +432,8 @@ export function PlayingHud({
           </div>
         </div>
 
-        {/* Compact 1–2–3 Weapon Selector */}
-        <div className="flex items-center gap-1.5">
+        {/* Compact 1-2-3 Weapon Selector */}
+        <div className="flex items-center gap-1 sm:gap-1.5">
           {WEAPON_ORDER.map((id) => {
             const spec = WEAPONS[id];
             const active = hud.weaponId === id;
@@ -388,28 +443,33 @@ export function PlayingHud({
                 key={id}
                 type="button"
                 tabIndex={-1}
+                data-touch-control={isTouch ? 'true' : undefined}
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onSelectWeapon(id);
                 }}
                 aria-label={`Pilih senjata ${spec.slot}: ${spec.name}`}
-                className={`rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                className={`rounded-md border text-left transition-colors ${
+                  isTouch ? 'px-2 py-1' : 'px-2.5 py-1.5'
+                } ${
                   active
                     ? 'border-amber-400 bg-[#131a24] text-white'
                     : 'border-slate-700/80 bg-[#0e131b]/80 text-slate-400 hover:border-slate-500 hover:text-slate-200'
                 }`}
               >
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   <span className="font-mono-num text-[10px] font-bold text-amber-400">
                     {spec.slot}
                   </span>
-                  <span className="text-[11px] font-semibold whitespace-nowrap">
+                  <span className="text-[10px] font-semibold whitespace-nowrap sm:text-[11px]">
                     {id === 'rifle' ? 'Rifle' : id === 'pistol' ? 'Pistol' : 'Baton'}
                   </span>
                 </div>
-                <div className="font-mono-num mt-0.5 text-[10px] text-slate-400">
-                  {spec.melee ? 'Melee' : `${slotState?.ammo ?? spec.magSize}/${slotState?.reserve ?? spec.reserveMax}`}
-                </div>
+                {!isTouch && (
+                  <div className="font-mono-num mt-0.5 text-[10px] text-slate-400">
+                    {spec.melee ? 'Melee' : `${slotState?.ammo ?? spec.magSize}/${slotState?.reserve ?? spec.reserveMax}`}
+                  </div>
+                )}
               </button>
             );
           })}

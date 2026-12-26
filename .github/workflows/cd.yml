@@ -1,0 +1,45 @@
+name: CD
+
+on:
+  push:
+    branches: ['main']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-buddybud-arena
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy buddybud-arena on popos
+    runs-on: [self-hosted, popos, buddybud]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build and restart container
+        run: |
+          docker compose -p buddybud-arena -f docker-compose.yml up -d --build --remove-orphans
+
+      - name: Wait for healthy status
+        run: |
+          for i in $(seq 1 20); do
+            status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' buddybud-arena 2>/dev/null || echo "missing")
+            echo "attempt=$i status=$status"
+            if [ "$status" = "healthy" ]; then
+              break
+            fi
+            sleep 2
+          done
+          final=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' buddybud-arena)
+          echo "final_status=$final"
+          test "$final" = "healthy"
+
+      - name: Smoke check container endpoint
+        run: |
+          docker exec buddybud-arena wget -qO- http://127.0.0.1/healthz | grep -q ok
+          docker exec buddybud-arena wget -qO- http://127.0.0.1/ | grep -qi "Tactical Arena"
+          docker ps --filter "name=^/buddybud-arena$" --format "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"
