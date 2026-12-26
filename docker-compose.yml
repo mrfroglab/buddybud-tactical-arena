@@ -2,6 +2,7 @@ name: buddybud-arena
 
 services:
   buddybud-arena:
+    image: ghcr.io/mrfroglab/buddybud-tactical-arena:latest
     build:
       context: .
       dockerfile: Dockerfile

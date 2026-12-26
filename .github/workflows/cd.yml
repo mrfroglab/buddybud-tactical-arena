@@ -13,33 +13,71 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy buddybud-arena on popos
-    runs-on: [self-hosted, popos, buddybud]
+  image:
+    name: Build & Push Image
+    if: github.repository_owner == 'mrfroglab'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Build and restart container
-        run: |
-          docker compose -p buddybud-arena -f docker-compose.yml up -d --build --remove-orphans
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
-      - name: Wait for healthy status
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest
+            type=sha,format=short
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy buddybud-arena on popos
+    needs: image
+    if: github.repository_owner == 'mrfroglab'
+    runs-on: [self-hosted, popos, buddybud]
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Pull and restart buddybud-arena
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s\n%s\n' "$GHCR_USER" "$GHCR_TOKEN" | sudo -n /usr/local/sbin/buddybud-deploy buddybud-arena --login
+
+      - name: Verify container health
         run: |
           for i in $(seq 1 20); do
-            status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' buddybud-arena 2>/dev/null || echo "missing")
-            echo "attempt=$i status=$status"
-            if [ "$status" = "healthy" ]; then
-              break
+            status=$(sudo -n /usr/local/sbin/buddybud-deploy buddybud-arena --status || true)
+            echo "attempt=$i $status"
+            if echo "$status" | grep -q "(healthy)"; then
+              echo "buddybud-arena is healthy"
+              exit 0
             fi
             sleep 2
           done
-          final=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' buddybud-arena)
-          echo "final_status=$final"
-          test "$final" = "healthy"
-
-      - name: Smoke check container endpoint
-        run: |
-          docker exec buddybud-arena wget -qO- http://127.0.0.1/healthz | grep -q ok
-          docker exec buddybud-arena wget -qO- http://127.0.0.1/ | grep -qi "Tactical Arena"
-          docker ps --filter "name=^/buddybud-arena$" --format "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"
+          sudo -n /usr/local/sbin/buddybud-deploy buddybud-arena --status
+          exit 1
